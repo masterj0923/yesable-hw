@@ -117,13 +117,16 @@ function detectImg(c) { return new Promise(function (ok) { if (!WK || !READY) re
 
 /* ── 학생 확인 → 카메라 ── */
 if (!/^[A-Za-z0-9]{6,32}$/.test(STU)) done('!', 'QR을 다시 찍어 주세요.', '계속 안 되면 쌤께 말씀해 주세요.', null, true);
-else { startWorker(); fetch(API + '?mode=who&stu=' + encodeURIComponent(STU)).then(function (r) { return r.json(); }).then(function (j) {
+else { startCam(); startWorker(); fetch(API + '?mode=who&stu=' + encodeURIComponent(STU)).then(function (r) { return r.json(); }).then(function (j) {   /* v5 카메라를 먼저 켜고 이름은 따로 */
   if (!j.name) return done('!', 'QR을 다시 찍어 주세요.', '등록되지 않은 QR이에요. 쌤께 말씀해 주세요.', null, true);
-  $('ttl').textContent = j.name + ' 숙제 제출'; startCam(); }).catch(function () { startCam(); }); }
+  $('ttl').textContent = j.name + ' 숙제 제출'; }).catch(function () {}); }
+window.addEventListener('pagehide', function () { try { V.srcObject.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} });
+var CAMT = null, LOOPON = false;
 function startCam() {
+  clearTimeout(CAMT); CAMT = setTimeout(function () { if (!V.videoWidth) done('📷', '카메라가 켜지지 않았어요.', '다른 앱이나 다른 탭에서 카메라를 쓰고 있으면 닫고<br>아래 버튼을 눌러 주세요.', ['카메라 다시 켜기', function () { $('msg').style.display = 'none'; try { V.srcObject && V.srcObject.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} startCam(); }], true); }, 7000);
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return done('!', '카메라를 쓸 수 없는 브라우저예요.', '크롬이나 삼성 인터넷으로 열어 주세요.', null, true);
-  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } })
-    .then(function (s) { V.srcObject = s; V.onloadedmetadata = function () { V.play(); fit(); $('shut').disabled = false; loop(); }; })
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } } })
+    .then(function (s) { V.srcObject = s; V.onloadedmetadata = function () { clearTimeout(CAMT); var pp = V.play(); if (pp && pp.catch) pp.catch(function () {}); fit(); $('shut').disabled = false; if (!LOOPON) { LOOPON = true; loop(); } }; })
     .catch(function () { done('📷', '카메라 사용을 허용해 주세요.', '주소창 옆 자물쇠 → 권한 → 카메라 허용 후<br>다시 열어 주세요.', ['다시 시도', function () { location.reload(); }], true); });
 }
 function fit() { var r = $('stage').getBoundingClientRect(), k = Math.min(r.width / V.videoWidth, r.height / V.videoHeight), w = Math.round(V.videoWidth * k), h = Math.round(V.videoHeight * k);
