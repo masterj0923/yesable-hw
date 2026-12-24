@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>YESABLE 숙제 제출</title>
+<style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#0d1426;color:#fff;font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;overflow:hidden}
+.hd{position:fixed;top:0;left:0;right:0;z-index:5;background:#14213d;padding:12px 16px 10px;border-bottom:3px solid #c9a227;padding-top:max(12px,env(safe-area-inset-top))}
+.hd small{display:block;font-size:11px;letter-spacing:2px;color:#c9a227;font-weight:800}
+.hd b{font-size:20px;font-weight:900}
+#stage{position:fixed;left:0;right:0;top:64px;bottom:150px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000}
+#vid,#ov{position:absolute;max-width:100%;max-height:100%}
+#vid{object-fit:contain}
+#tip{position:fixed;left:12px;right:12px;top:78px;z-index:6;text-align:center;font-size:20px;font-weight:900;padding:10px 12px;border-radius:14px;background:rgba(20,33,61,.82)}
+#tip.ok{background:rgba(29,107,58,.9)}#tip.bad{background:rgba(180,35,24,.88)}
+.bt{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#14213d;padding:12px 14px calc(14px + env(safe-area-inset-bottom))}
+.row{display:flex;gap:10px;align-items:center;max-width:560px;margin:0 auto}
+.th{display:flex;gap:6px;overflow-x:auto;flex:1;min-height:56px}
+.th div{position:relative;flex:0 0 auto}.th img{height:56px;border-radius:6px;border:2px solid #c9a227;display:block}
+.th button{position:absolute;top:-6px;right:-6px;width:24px;height:24px;border-radius:50%;border:0;background:#b42318;color:#fff;font-weight:900}
+.shut{width:76px;height:76px;border-radius:50%;border:5px solid #fff;background:#c9a227;flex:0 0 auto;font-size:15px;font-weight:900;color:#14213d}
+.shut:disabled{background:#59607a;color:#aab}
+.send{display:block;width:100%;max-width:560px;margin:10px auto 0;height:58px;border:0;border-radius:14px;background:#c9a227;color:#14213d;font-size:20px;font-weight:900}
+.send:disabled{background:#3a4360;color:#8f97b3}
+#pv{position:fixed;inset:0;z-index:20;background:#0d1426;display:none;flex-direction:column;align-items:center;justify-content:center;padding:16px}
+#pv img{max-width:100%;max-height:72vh;border-radius:8px;background:#fff}
+#pv .row{margin-top:14px;width:100%}
+.b2{flex:1;height:60px;border-radius:14px;font-size:20px;font-weight:900;border:3px solid #fff;background:transparent;color:#fff}
+.b2.y{background:#c9a227;border-color:#c9a227;color:#14213d}
+#msg{position:fixed;inset:0;z-index:30;background:#f6f3ec;color:#14213d;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+#msg b{font-size:64px;color:#1d6b3a}#msg p{font-size:24px;font-weight:900;margin-top:10px;line-height:1.5}#msg span{font-size:18px;font-weight:800;margin-top:10px;display:block}
+#msg.err b{color:#b42318}
+#msg button{margin-top:22px;height:56px;padding:0 26px;border:0;border-radius:14px;background:#14213d;color:#fff;font-size:19px;font-weight:900}
+</style></head>
+<body>
+<div class="hd"><small>YESABLE ACADEMY</small><b id="ttl">숙제 제출</b></div>
+<div id="stage"><video id="vid" playsinline muted autoplay></video><canvas id="ov"></canvas></div>
+<div id="tip">카메라를 켜는 중…</div>
+<div class="bt">
+  <div class="row"><div class="th" id="th"></div><button class="shut" id="shut" disabled>찍기</button></div>
+  <button class="send" id="send" disabled>전송하고 제출 완료</button>
+</div>
+<div id="pv"><img id="pvi" alt=""><div class="row"><button class="b2" id="re">다시 찍기</button><button class="b2 y" id="use">이 사진 쓰기</button></div></div>
+<div id="msg"><b></b><p></p><span></span><button style="display:none"></button></div>
+<script>
+/* YESABLE 숙제 제출 — 카메라 안에서 종이 테두리를 실시간으로 잡고, 반듯하면 자동 촬영 · v2 2026-12-24 */
+var API = 'https://script.google.com/macros/s/AKfycbwErLJUt4Syuv7G93IIxPwKqd55tOLyJBujTPSyTYN_ipk_RkjvkNBvj61CSXMXc6y6bA/exec';
+var STU = (new URLSearchParams(location.search).get('stu') || '').trim();
+var $ = function (i) { return document.getElementById(i); };
+var V = $('vid'), OV = $('ov'), OX = OV.getContext('2d'), SHOTS = [], Q = null, OKN = 0, LASTQ = null, BUSY = false, PEND = null;
+var SW = 360, sc = document.createElement('canvas'), sx = sc.getContext('2d', { willReadFrequently: true });
+
+function tip(t, c) { var e = $('tip'); e.textContent = t; e.className = c || ''; }
+function done(icon, title, sub, btn, err) { var m = $('msg'); m.className = err ? 'err' : ''; m.children[0].textContent = icon; m.children[1].innerHTML = title; m.children[2].innerHTML = sub || ''; var b = m.children[3]; b.style.display = btn ? '' : 'none'; if (btn) { b.textContent = btn[0]; b.onclick = btn[1]; } m.style.display = 'flex'; }
+
+/* 학생 확인 */
+if (!/^[A-Za-z0-9]{6,32}$/.test(STU)) done('!', 'QR을 다시 찍어 주세요.', '계속 안 되면 쌤께 말씀해 주세요.', null, true);
+else fetch(API + '?mode=who&stu=' + encodeURIComponent(STU)).then(function (r) { return r.json(); }).then(function (j) {
+  if (!j.name) return done('!', 'QR을 다시 찍어 주세요.', '등록되지 않은 QR이에요. 쌤께 말씀해 주세요.', null, true);
+  $('ttl').textContent = j.name + ' 숙제 제출'; startCam(); }).catch(function () { startCam(); });
+
+function startCam() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return done('!', '카메라를 쓸 수 없는 브라우저예요.', '크롬이나 삼성 인터넷으로 열어 주세요.', null, true);
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } })
+    .then(function (s) { V.srcObject = s; V.onloadedmetadata = function () { V.play(); fit(); tip('숙제 종이를 화면 가득 비춰 주세요'); loop(); }; })
+    .catch(function () { done('📷', '카메라 사용을 허용해 주세요.', '주소창 옆 자물쇠 → 권한 → 카메라 허용 후<br>다시 열어 주세요.', ['다시 시도', function () { location.reload(); }], true); });
+}
+function fit() { var r = $('stage').getBoundingClientRect(), k = Math.min(r.width / V.videoWidth, r.height / V.videoHeight), w = Math.round(V.videoWidth * k), h = Math.round(V.videoHeight * k);
+  [V, OV].forEach(function (e) { e.style.width = w + 'px'; e.style.height = h + 'px'; }); OV.width = w; OV.height = h; }
+window.addEventListener('resize', function () { if (V.videoWidth) fit(); });
+
+/* ── 종이 찾기(가벼운 방식): 작게 줄여 밝은 덩어리(종이) → 네 모서리 ── */
+function detect() {
+  var vw = V.videoWidth, vh = V.videoHeight; if (!vw) return null;
+  var w = SW, h = Math.round(vh * SW / vw); sc.width = w; sc.height = h; sx.drawImage(V, 0, 0, w, h);
+  var d = sx.getImageData(0, 0, w, h).data, n = w * h, g = new Uint8Array(n), hist = new Uint32Array(256), i, sum = 0;
+  for (i = 0; i < n; i++) { var v = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8; g[i] = v; hist[v]++; sum += v; }
+  var mean = sum / n;
+  /* 흐림: 라플라시안 분산 */
+  var lv = 0, lm = 0, cnt = 0; for (var y = 2; y < h - 2; y += 2) for (var x = 2; x < w - 2; x += 2) { var p = y * w + x, L = 4 * g[p] - g[p - 1] - g[p + 1] - g[p - w] - g[p + w]; lm += L; lv += L * L; cnt++; }
+  lm /= cnt; var sharp = lv / cnt - lm * lm;
+  /* Otsu */
+  var wB = 0, sB = 0, best = 0, th = 128, tot = 0; for (i = 0; i < 256; i++) tot += i * hist[i];
+  for (i = 0; i < 256; i++) { wB += hist[i]; if (!wB) continue; var wF = n - wB; if (!wF) break; sB += i * hist[i]; var mB = sB / wB, mF = (tot - sB) / wF, bt = wB * wF * (mB - mF) * (mB - mF); if (bt > best) { best = bt; th = i; } }
+  /* 가장 큰 밝은 덩어리 */
+  var lab = new Int32Array(n), st = new Int32Array(n), bestId = 0, bestN = 0, id = 0, bx = null;
+  for (i = 0; i < n; i++) { if (lab[i] || g[i] <= th) continue; id++; var top = 0, c = 0, x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1, edge = 0; st[top++] = i; lab[i] = id;
+    while (top) { var q = st[--top], qx = q % w, qy = (q - qx) / w; c++; if (qx === 0 || qy === 0 || qx === w - 1 || qy === h - 1) edge++;
+      if (qx > 0 && !lab[q - 1] && g[q - 1] > th) { lab[q - 1] = id; st[top++] = q - 1; } if (qx < w - 1 && !lab[q + 1] && g[q + 1] > th) { lab[q + 1] = id; st[top++] = q + 1; }
+      if (qy > 0 && !lab[q - w] && g[q - w] > th) { lab[q - w] = id; st[top++] = q - w; } if (qy < h - 1 && !lab[q + w] && g[q + w] > th) { lab[q + w] = id; st[top++] = q + w; } }
+    if (c > bestN) { bestN = c; bestId = id; bx = edge; } }
+  var res = { w: w, h: h, mean: mean, sharp: sharp, ratio: bestN / n, edge: bx || 0, q: null };
+  if (!bestId || bestN < n * 0.12) return res;
+  /* 네 모서리 = x+y 최소·최대, x−y 최대·최소 */
+  var A = [1e9, -1e9, -1e9, 1e9], P = [null, null, null, null];
+  for (i = 0; i < n; i++) if (lab[i] === bestId) { var X = i % w, Y = (i - X) / w, s1 = X + Y, s2 = X - Y;
+    if (s1 < A[0]) { A[0] = s1; P[0] = [X, Y]; } if (s2 > A[1]) { A[1] = s2; P[1] = [X, Y]; } if (s1 > A[2]) { A[2] = s1; P[2] = [X, Y]; } if (s2 < A[3]) { A[3] = s2; P[3] = [X, Y]; } }
+  /* 사각형 넓이가 덩어리와 비슷해야 종이(울퉁불퉁한 덩어리 거름) */
+  var qa = Math.abs((P[0][0] * P[1][1] - P[1][0] * P[0][1]) + (P[1][0] * P[2][1] - P[2][0] * P[1][1]) + (P[2][0] * P[3][1] - P[3][0] * P[2][1]) + (P[3][0] * P[0][1] - P[0][0] * P[3][1])) / 2;
+  res.fill = bestN / Math.max(1, qa); res.q = P; return res;
+}
+function judge(r) {
+  if (!r) return ['카메라 준비 중…', ''];
+  if (r.mean < 60) return ['너무 어두워요. 밝은 곳에서 찍어 주세요', 'bad'];
+  if (!r.q) return ['숙제 종이를 화면 가득 비춰 주세요', ''];
+  var m = 3, out = r.q.some(function (p) { return p[0] <= m || p[1] <= m || p[0] >= r.w - 1 - m || p[1] >= r.h - 1 - m; });
+  if (out || r.edge > 40) return ['네 모서리가 다 보이게 조금 멀리', 'bad'];
+  if (r.ratio < 0.25) return ['조금 더 가까이 와 주세요', 'bad'];
+  if (r.fill < 0.85) return ['종이를 반듯하게 펴서 위에서 찍어 주세요', 'bad'];
+  if (r.sharp < 18) return ['흔들려요. 잠깐 멈춰 주세요', 'bad'];
+  return ['좋아요! 그대로 멈추면 자동으로 찍혀요', 'ok'];
+}
+function loop() {
+  if (!BUSY && $('pv').style.display !== 'flex') {
+    var r = detect(), j = judge(r), k = OV.width / (r ? r.w : 1); OX.clearRect(0, 0, OV.width, OV.height);
+    if (r && r.q) { OX.lineWidth = 4; OX.strokeStyle = j[1] === 'ok' ? '#2fd36b' : '#ffb020'; OX.fillStyle = j[1] === 'ok' ? 'rgba(47,211,107,.18)' : 'rgba(255,176,32,.12)';
+      OX.beginPath(); r.q.forEach(function (p, i) { OX[i ? 'lineTo' : 'moveTo'](p[0] * k, p[1] * k); }); OX.closePath(); OX.fill(); OX.stroke(); }
+    tip(j[0], j[1]); Q = j[1] === 'ok' ? r : null; $('shut').disabled = !Q;
+    if (Q && LASTQ) { var mv = 0; Q.q.forEach(function (p, i) { mv = Math.max(mv, Math.abs(p[0] - LASTQ[i][0]), Math.abs(p[1] - LASTQ[i][1])); }); OKN = mv <= 4 ? OKN + 1 : 0; } else OKN = 0;
+    LASTQ = Q ? Q.q : null;
+    if (OKN >= 7) { OKN = 0; take(); }
+  }
+  setTimeout(function () { requestAnimationFrame(loop); }, 120);
+}
+$('shut').onclick = function () { if (Q) take(); };
+
+/* ── 반듯하게 펴기(원본 해상도) ── */
+function homog(src, dst) { /* src→dst 3x3 */ var A = [], b = [];
+  for (var i = 0; i < 4; i++) { var x = src[i][0], y = src[i][1], u = dst[i][0], v = dst[i][1];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u); A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v); }
+  for (var c = 0; c < 8; c++) { var mx = c; for (var r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[mx][c])) mx = r; var t = A[c]; A[c] = A[mx]; A[mx] = t; t = b[c]; b[c] = b[mx]; b[mx] = t;
+    for (r = 0; r < 8; r++) if (r !== c) { var f = A[r][c] / A[c][c]; for (var k = c; k < 8; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; } }
+  var h = b.map(function (v, i) { return v / A[i][i]; }); h.push(1); return h; }
+function take() {
+  if (BUSY || !Q) return; BUSY = true; tip('찰칵! 펴는 중…', 'ok');
+  var vw = V.videoWidth, vh = V.videoHeight, k = vw / Q.w, P = Q.q.map(function (p) { return [p[0] * k, p[1] * k]; });
+  var fc = document.createElement('canvas'); fc.width = vw; fc.height = vh; var fx = fc.getContext('2d', { willReadFrequently: true }); fx.drawImage(V, 0, 0);
+  setTimeout(function () {
+    var r0, dd = function (a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]); }, W = Math.max(dd(P[0], P[1]), dd(P[3], P[2])), H = Math.max(dd(P[0], P[3]), dd(P[1], P[2])), r0 = W / H; if (r0 > 0.6 && r0 < 0.92) H = W * 1.37; else if (r0 > 1.09 && r0 < 1.66) W = H * 1.37;   /* 문제집 쪽 비율(약 1:1.37)로 맞춤 */
+    var s = Math.min(1, 1500 / Math.max(W, H)); W = Math.round(W * s); H = Math.round(H * s);
+    var Hm = homog([[0, 0], [W, 0], [W, H], [0, H]], P), S = fx.getImageData(0, 0, vw, vh).data, oc = document.createElement('canvas'); oc.width = W; oc.height = H;
+    var ox = oc.getContext('2d'), O = ox.createImageData(W, H), D = O.data;
+    for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) { var z = Hm[6] * x + Hm[7] * y + 1, u = (Hm[0] * x + Hm[1] * y + Hm[2]) / z, v = (Hm[3] * x + Hm[4] * y + Hm[5]) / z, ui = u | 0, vi = v | 0;
+      if (ui < 0) ui = 0; if (vi < 0) vi = 0; if (ui >= vw) ui = vw - 1; if (vi >= vh) vi = vh - 1; var si = (vi * vw + ui) * 4, di = (y * W + x) * 4; D[di] = S[si]; D[di + 1] = S[si + 1]; D[di + 2] = S[si + 2]; D[di + 3] = 255; }
+    ox.putImageData(O, 0, 0); PEND = oc.toDataURL('image/jpeg', 0.82); $('pvi').src = PEND; $('pv').style.display = 'flex'; BUSY = false;
+  }, 30);
+}
+$('re').onclick = function () { PEND = null; $('pv').style.display = 'none'; OKN = 0; };
+$('use').onclick = function () { if (PEND) SHOTS.push(PEND); PEND = null; $('pv').style.display = 'none'; OKN = 0; draw(); tip('숙제가 더 있으면 다음 쪽을 비춰 주세요', 'ok'); };
+function draw() {
+  $('th').innerHTML = SHOTS.map(function (u, i) { return '<div><img src="' + u + '"><button data-x="' + i + '">✕</button></div>'; }).join('');
+  [].forEach.call(document.querySelectorAll('[data-x]'), function (b) { b.onclick = function () { SHOTS.splice(+b.dataset.x, 1); draw(); }; });
+  $('send').disabled = !SHOTS.length; $('send').textContent = SHOTS.length ? SHOTS.length + '장 전송하고 제출 완료' : '전송하고 제출 완료';
+}
+$('send').onclick = function () {
+  if (!SHOTS.length) return; var b = this; b.disabled = true; b.textContent = '보내는 중…';
+  fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ stu: STU, imgs: SHOTS }) })
+    .then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) throw new Error(j.error || '전송 실패');
+      try { V.srcObject.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+      done('✓', '제출 완료!', j.at + ' · 사진 ' + j.n + '장<br>쌤이 확인할게요. 수고했어요 😊');
+    }).catch(function (e) { b.disabled = false; b.textContent = '다시 전송하기'; tip(e.message || '전송하지 못했어요. 다시 눌러 주세요', 'bad'); });
+};
+</script>
+</body></html>
