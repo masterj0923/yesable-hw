@@ -65,7 +65,7 @@ var WCODE = function () {
         var ok = function (cv) { self.CV = cv; postMessage({ t: 'ready' }); };
         if (c && typeof c.then === 'function') c.then(function (cv) { ok(cv); }); else if (c && c.Mat) ok(c); else c.onRuntimeInitialized = function () { ok(self.cv); };
       } catch (err) { postMessage({ t: 'err', e: String(err) }); } return; }
-    if (m.t === 'det') { var r = null; try { r = det(m.img); } catch (err) { r = { q: null, err: String(err) }; } r.t = 'det'; r.id = m.id; postMessage(r); } };
+    if (m.t === 'det') { var r = null; try { r = det(m.img, m.g); } catch (err) { r = { q: null, err: String(err) }; } r.t = 'det'; r.id = m.id; postMessage(r); } };
   function order(p) { var s = p.map(function (q) { return q[0] + q[1]; }), d = p.map(function (q) { return q[1] - q[0]; });
     return [p[s.indexOf(Math.min.apply(0, s))], p[d.indexOf(Math.min.apply(0, d))], p[s.indexOf(Math.max.apply(0, s))], p[d.indexOf(Math.max.apply(0, d))]]; }
   function ang(a, b, c) { var x1 = a[0] - b[0], y1 = a[1] - b[1], x2 = c[0] - b[0], y2 = c[1] - b[1]; return Math.acos(Math.max(-1, Math.min(1, (x1 * x2 + y1 * y2) / (Math.hypot(x1, y1) * Math.hypot(x2, y2) + 1e-9)))) * 180 / Math.PI; }
@@ -86,10 +86,18 @@ var WCODE = function () {
         hull.delete(); }
       ct.delete(); }
     cs.delete(); hi.delete(); }
-  function det(img) { var cv = self.CV, src = cv.matFromImageData(img), g = new cv.Mat(), b = new cv.Mat(), e = new cv.Mat(), A0 = img.width * img.height, k3 = cv.Mat.ones(3, 3, cv.CV_8U), C = [];
+  /* 흰 틀 네 변 근처에서 종이 테두리 선 찾기(선이 틀의 45% 이상 이어지면 그 변은 맞음) */
+  function fitG(e, G) { var W = e.cols, H = e.rows, d = e.data, x0 = G[0], y0 = G[1], gw = G[2], gh = G[3], bd = Math.round(Math.min(gw, gh) * 0.08), on = function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && d[y * W + x] > 0; };
+    var row = function (yc) { var a = Math.round(x0 + gw * 0.12), b = Math.round(x0 + gw * 0.88), n = 0; for (var x = a; x < b; x++) if (on(x, yc) || on(x, yc - 1) || on(x, yc + 1) || on(x, yc - 2) || on(x, yc + 2)) n++; return n / (b - a); };
+    var col = function (xc) { var a = Math.round(y0 + gh * 0.12), b = Math.round(y0 + gh * 0.88), n = 0; for (var y = a; y < b; y++) if (on(xc, y) || on(xc - 1, y) || on(xc + 1, y) || on(xc - 2, y) || on(xc + 2, y)) n++; return n / (b - a); };
+    var best = function (c, f) { var bv = 0, bp = c; for (var p = Math.round(c - bd); p <= Math.round(c + bd); p++) { var v = f(p); if (v > bv) { bv = v; bp = p; } } return [bp, bv]; };
+    var T = best(y0, row), B = best(y0 + gh, row), L = best(x0, col), R = best(x0 + gw, col), mn = Math.min(T[1], B[1], L[1], R[1]);
+    return { ok: mn >= 0.45, score: mn, q: [[L[0], T[0]], [R[0], T[0]], [R[0], B[0]], [L[0], B[0]]] }; }
+  function det(img, G) { var cv = self.CV, src = cv.matFromImageData(img), g = new cv.Mat(), b = new cv.Mat(), e = new cv.Mat(), A0 = img.width * img.height, k3 = cv.Mat.ones(3, 3, cv.CV_8U), C = [];
     cv.cvtColor(src, g, cv.COLOR_RGBA2GRAY); var mean = cv.mean(g)[0];
     var lap = new cv.Mat(), mu = new cv.Mat(), sd = new cv.Mat(); cv.Laplacian(g, lap, cv.CV_64F); cv.meanStdDev(lap, mu, sd); var sharp = sd.data64F[0] * sd.data64F[0]; lap.delete(); mu.delete(); sd.delete();
     cv.GaussianBlur(g, b, new cv.Size(5, 5), 0);
+    var fit = null; if (G) { cv.Canny(b, e, 25, 80); fit = fitG(e, G); }
     /* 1) 선(경계) — 세 가지 세기로 */
     [[10, 40], [30, 100], [60, 160]].forEach(function (t) { cv.Canny(b, e, t[0], t[1]); cv.dilate(e, e, k3, new cv.Point(-1, -1), 2); cands(cv, e, A0, C); });
     /* 2) 밝기(전체·부분) */
@@ -101,7 +109,7 @@ var WCODE = function () {
     var W0 = img.width, H0 = img.height, bord = function (P) { return P.filter(function (p) { return p[0] <= 4 || p[1] <= 4 || p[0] >= W0 - 5 || p[1] >= H0 - 5; }).length; };
     C = C.filter(function (c) { return bord(c.q) < 2; });
     var best = null, bs = 0; C.forEach(function (c) { var s = c.a * Math.min(1, c.fill); if (s > bs) { bs = s; best = c; } });
-    return { q: best ? best.q : null, ratio: best ? best.a / A0 : 0, mean: mean, sharp: sharp, w: img.width, h: img.height, n: C.length }; }
+    return { q: best ? best.q : null, ratio: best ? best.a / A0 : 0, mean: mean, sharp: sharp, w: img.width, h: img.height, n: C.length, fit: fit }; }
 };
 function startWorker() {
   try { WK = new Worker(URL.createObjectURL(new Blob(['(' + WCODE.toString() + ')()'], { type: 'text/javascript' }))); } catch (e) { WK = null; return; }
@@ -112,8 +120,8 @@ function startWorker() {
   WK.onerror = function () { WK = null; };
   WK.postMessage({ t: 'init', url: new URL(CV_URL, location.href).href });
 }
-function detectImg(c) { return new Promise(function (ok) { if (!WK || !READY) return ok(null); var id = ++RID, img = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
-  PEND[id] = ok; WK.postMessage({ t: 'det', id: id, img: img }, [img.data.buffer]); setTimeout(function () { if (PEND[id]) { delete PEND[id]; ok(null); } }, 4000); }); }
+function detectImg(c, G) { return new Promise(function (ok) { if (!WK || !READY) return ok(null); var id = ++RID, img = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
+  PEND[id] = ok; WK.postMessage({ t: 'det', id: id, img: img, g: G || null }, [img.data.buffer]); setTimeout(function () { if (PEND[id]) { delete PEND[id]; ok(null); } }, 4000); }); }
 
 /* ── 학생 확인 → 카메라 ── */
 if (!/^[A-Za-z0-9]{6,32}$/.test(STU)) done('!', 'QR을 다시 찍어 주세요.', '계속 안 되면 쌤께 말씀해 주세요.', null, true);
@@ -121,7 +129,7 @@ else { startCam(); startWorker(); fetch(API + '?mode=who&stu=' + encodeURICompon
   if (!j.name) return done('!', 'QR을 다시 찍어 주세요.', '등록되지 않은 QR이에요. 쌤께 말씀해 주세요.', null, true);
   $('ttl').textContent = j.name + ' 숙제 제출'; }).catch(function () {}); }
 window.addEventListener('pagehide', function () { try { V.srcObject.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} });
-var CAMT = null, LOOPON = false;
+var CAMT = null, LOOPON = false, NEEDCHG = false, CHGN = 0;
 function startCam() {
   clearTimeout(CAMT); CAMT = setTimeout(function () { if (!V.videoWidth) done('📷', '카메라가 켜지지 않았어요.', '다른 앱이나 다른 탭에서 카메라를 쓰고 있으면 닫고<br>아래 버튼을 눌러 주세요.', ['카메라 다시 켜기', function () { $('msg').style.display = 'none'; try { V.srcObject && V.srcObject.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} startCam(); }], true); }, 7000);
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return done('!', '카메라를 쓸 수 없는 브라우저예요.', '크롬이나 삼성 인터넷으로 열어 주세요.', null, true);
@@ -134,20 +142,21 @@ function fit() { var r = $('stage').getBoundingClientRect(), k = Math.min(r.widt
 window.addEventListener('resize', function () { if (V.videoWidth) fit(); });
 
 function judge(r) {
-  if (!READY) return ['종이를 흰 틀에 맞추고 [찍기]', ''];
-  if (!r) return ['종이를 흰 틀에 맞추고 [찍기]', ''];
+  if (!READY) return ['준비 중… 잠깐만요', ''];
+  if (!r) return ['종이를 흰 틀에 맞추면 자동으로 찍혀요', ''];
   if (r.mean < 55) return ['너무 어두워요', 'bad'];
-  if (!r.q || r.ratio < 0.25) return ['종이를 흰 틀에 맞추고 [찍기]', ''];
+  if (!r.q || r.ratio < 0.25) return ['종이를 흰 틀에 맞추면 자동으로 찍혀요', ''];
   var m = 4, out = r.q.some(function (p) { return p[0] <= m || p[1] <= m || p[0] >= r.w - 1 - m || p[1] >= r.h - 1 - m; });
   if (out) return ['조금만 멀리', 'bad'];
 
   if (r.sharp < 20) return ['흔들려요. 잠깐 멈춰요', 'bad'];
-  return ['딱 맞아요! 그대로 멈추면 자동 촬영', 'ok'];
+  return ['딱 맞아요! 그대로…', 'ok'];
 }
 function loop() {
   if (!BUSY && $('ed').style.display !== 'flex' && READY && !WAITING && V.videoWidth) {
     lc.width = LW; lc.height = Math.round(V.videoHeight * LW / V.videoWidth); lx.drawImage(V, 0, 0, lc.width, lc.height); WAITING = true;
-    detectImg(lc).then(function (r) { WAITING = false; if (BUSY || $('ed').style.display === 'flex') return;
+    detectImg(lc, guideRect(lc.width, lc.height)).then(function (r) { WAITING = false;
+      if (r && r.fit && r.fit.ok && !(r.q && r.ratio >= 0.25 && judge(r)[1] === 'ok')) { r.q = r.fit.q; r.ratio = 0.5; r.byFit = true; }   /* 흰 틀에 맞으면 그 테두리로 */ if (BUSY || $('ed').style.display === 'flex') return;
       if (r && r.q && SMQ && r.q.every(function (p, i) { return Math.abs(p[0] - SMQ[i][0]) < 25 && Math.abs(p[1] - SMQ[i][1]) < 25; })) r.q = r.q.map(function (p, i) { return [SMQ[i][0] * 0.5 + p[0] * 0.5, SMQ[i][1] * 0.5 + p[1] * 0.5]; });
       if (r && r.q) { SMQ = r.q; MISS = 0; } else if (r && SMQ && ++MISS <= 3) { r.q = SMQ; r.ratio = r.ratio || 0.3; } else SMQ = null;
       var j = judge(r), k = OV.width / LW; OX.clearRect(0, 0, OV.width, OV.height);
@@ -157,12 +166,22 @@ function loop() {
       tip(j[0], j[1]); LIVE = r && r.q ? r : null;
       var good = j[1] === 'ok';
       if (good && LASTQ) { var mv = 0; r.q.forEach(function (p, i) { mv = Math.max(mv, Math.abs(p[0] - LASTQ[i][0]), Math.abs(p[1] - LASTQ[i][1])); }); OKN = mv <= 12 ? OKN + 1 : 0; } else OKN = 0;
+      if (NEEDCHG) { if (good) OKN = 0; else if (++CHGN >= 3) { NEEDCHG = false; CHGN = 0; } }   /* 같은 쪽 다시 찍지 않기: 한 번 틀에서 벗어나야 다음 촬영 */
       LASTQ = good ? r.q : null;
-      if (OKN >= 6) { OKN = 0; take(); } });
-  } else if (!READY && $('ed').style.display !== 'flex' && !BUSY && OV.width) { OX.clearRect(0, 0, OV.width, OV.height); guide(); tip('종이를 흰 틀에 맞추고 [찍기]'); }
+      if (OKN >= 5) { OKN = 0; autoSave(r.q); } });
+  } else if (!READY && $('ed').style.display !== 'flex' && !BUSY && OV.width) { OX.clearRect(0, 0, OV.width, OV.height); guide(); tip('준비 중… 잠깐만요'); }
   setTimeout(loop, 90);
 }
 $('shut').onclick = function () { take(); };
+/* 자동: 맞으면 그대로 찍어 펴서 저장 → 바로 다음 쪽 */
+function autoSave(q) {
+  if (BUSY || !V.videoWidth) return; BUSY = true; tip('찰칵!', 'ok');
+  var vw = V.videoWidth, vh = V.videoHeight, s = Math.min(1, 2400 / Math.max(vw, vh)), st = document.createElement('canvas'); st.width = Math.round(vw * s); st.height = Math.round(vh * s); st.getContext('2d').drawImage(V, 0, 0, st.width, st.height);
+  var k = st.width / LW, P = q.map(function (p) { return [p[0] * k, p[1] * k]; });
+  OX.fillStyle = 'rgba(255,255,255,.7)'; OX.fillRect(0, 0, OV.width, OV.height);   /* 찰칵 번쩍 */
+  setTimeout(function () { SHOTS.push(warp(st, P)); draw(); OKN = 0; LASTQ = null; SMQ = null; NEEDCHG = true; CHGN = 0; tip(SHOTS.length + '쪽 저장! 다음 쪽을 맞추거나 [전송]', 'ok');
+    setTimeout(function () { BUSY = false; }, 800); }, 30);   /* 같은 쪽을 또 찍지 않게 1.5초 쉼 */
+}
 /* 흰 틀(문제집 한 쪽 비율 1:1.37) — 종이를 못 잡아도 여기에 맞추면 그대로 펴짐 */
 function guideRect(w, h) { var gh = h * 0.9, gw = gh / 1.37; if (gw > w * 0.9) { gw = w * 0.9; gh = gw * 1.37; } return [(w - gw) / 2, (h - gh) / 2, gw, gh]; }
 function guide(a) { var G = guideRect(OV.width, OV.height), L = Math.min(G[2], G[3]) * 0.12; OX.save(); OX.globalAlpha = a == null ? 1 : a; OX.strokeStyle = '#fff'; OX.lineWidth = 2; OX.setLineDash([8, 8]); OX.strokeRect(G[0], G[1], G[2], G[3]); OX.setLineDash([]); OX.lineWidth = 6;
